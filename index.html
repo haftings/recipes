@@ -110,6 +110,8 @@
             main { box-sizing: border-box; max-width: var(--page-width); margin: 0 auto; padding: 0.25rem 0.75rem 2rem; }
             .result { margin: 0; border-bottom: 1px solid var(--border); }
             .result a { display: block; padding: 0.55rem 0; text-decoration: none; }
+            /* shown in place of the list when a search matches nothing */
+            #no-results { margin: 0; padding: 0.55rem 0; font-style: italic; opacity: 0.6; }
             #content img { max-width: 100%; }
 
             /* Dialogs (settings, share) */
@@ -199,7 +201,7 @@
             <datalist id="recipes-datalist"></datalist>
         </header>
         <main>
-            <div id="results" class="noprint"></div>
+            <div id="results" class="noprint"><p id="no-results" hidden>No recipes match your search.</p></div>
             <div id="content"></div>
         </main>
         <dialog id="settings" aria-labelledby="settings-title">
@@ -446,7 +448,8 @@
         document.getElementById('share-form').addEventListener('change', reset_share)
         // filter search results
         search = text => {
-            for (const e of document.getElementsByClassName('result')) {
+            var results = document.getElementsByClassName('result'), found = 0
+            for (const e of results) {
                 var display = 'block';
                 regex = /\S+/g
                 while (r = regex.exec(text)) {
@@ -457,8 +460,10 @@
                     }
                 }
                 e.style.display = display
+                if (display != 'none') found++
             }
-            
+            // say so when nothing matches (but not while the list is still loading, and so empty)
+            document.getElementById('no-results').hidden = !results.length || found > 0
         }
         // empty the search box (the clear button), showing every recipe again
         clear_search = () => {
