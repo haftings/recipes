@@ -80,7 +80,20 @@
                 display: flex; gap: 0.5rem; align-items: center;
             }
             /* list view shows the search box; recipe view shows the back and share buttons instead */
-            #search { flex: 1; min-width: 0; }
+            #search-box { flex: 1; min-width: 0; position: relative; display: flex; }
+            /* the text area stops short of the right end, leaving room for the clear button */
+            #search { flex: 1; min-width: 0; padding-right: var(--control-height); }
+            /* Clear button: an x in a circle at the right end, inside the search box, only while there's text in it.
+               Chrome and Safari have one built in, but Firefox and iPhone don't, so theirs is hidden and this is used everywhere. */
+            #search::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+            #bar #clear {
+                position: absolute; top: 0; right: 0; width: var(--control-height); padding: 0;
+                background: none; border-color: transparent; opacity: 0.55;
+            }
+            #bar #clear:hover { opacity: 0.85; }
+            #bar #clear svg { width: 1.1em; height: 1.1em; }
+            #clear path { stroke: var(--control-bg); }
+            #search:placeholder-shown + #clear { display: none; }
             #bar button { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; flex: none; }
             #bar button svg { width: 1.2em; height: 1.2em; flex: none; }
             /* on a very narrow screen (or with a very large font) the two text buttons shrink, cutting text off with "…" */
@@ -154,8 +167,16 @@
     <body>
         <header id="bar" class="noprint">
             <div id="bar-inner">
-                <input id="search" type="search" name="q" placeholder="Search recipes" aria-label="Search recipes"
-                    list="recipes-datalist" onchange="search(this.value)" oninput="search(this.value)">
+                <div id="search-box">
+                    <input id="search" type="search" name="q" placeholder="Search recipes" aria-label="Search recipes"
+                        list="recipes-datalist" onchange="search(this.value)" oninput="search(this.value)">
+                    <!-- mousedown is cancelled so the search box keeps focus (and a phone keeps its keyboard up) -->
+                    <button id="clear" type="button" aria-label="Clear search" title="Clear search"
+                        onmousedown="event.preventDefault()" onclick="clear_search()">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/>
+                            <path d="M8.5 8.5l7 7m0-7l-7 7" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
+                    </button>
+                </div>
                 <button id="back" hidden aria-label="Back to recipes list" onclick="show_recipe('')">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
@@ -439,13 +460,20 @@
             }
             
         }
+        // empty the search box (the clear button), showing every recipe again
+        clear_search = () => {
+            var box = document.getElementById('search')
+            box.value = ''
+            search('')
+            box.focus()
+        }
         // show selected recipe, or the recipe list if path is empty
         shown_path = null  // what's currently displayed (null until first shown)
         show_recipe = path => {
             console.log('showing recipe: ' + (path || '""'))
             shown_path = path
             // the bar has the search box for the list, and the back and share buttons for a recipe
-            document.getElementById('search').hidden = !!path
+            document.getElementById('search-box').hidden = !!path
             document.getElementById('back').hidden = !path
             document.getElementById('share').hidden = !path
             document.getElementById('results').hidden = !!path
