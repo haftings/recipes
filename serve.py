@@ -27,6 +27,7 @@ class Handler(SimpleHTTPRequestHandler):
     extensions_map = {
         **SimpleHTTPRequestHandler.extensions_map,
         '.md': 'text/markdown; charset=utf-8',
+        '.webmanifest': 'application/manifest+json',
     }
 
     def __init__(self, *args, **kwargs):

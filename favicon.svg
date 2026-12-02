@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Drawn on a 512x512 canvas, the largest size exported (Android). The cutlery sits on a
+       grid of 38 units: 8 wide and 8 tall, centered on the disc. -->
+  <circle cx="256" cy="256" r="256"/>
+  <g fill="none" stroke="#fff" stroke-width="25" stroke-linecap="round" stroke-linejoin="round">
+    <!-- fork -->
+    <path d="M104 104V218A38 38 0 0 0 180 218V104M142 104V408"/>
+    <!-- knife -->
+    <path d="M275 408V104A38 76 0 0 0 275 256"/>
+    <!-- spoon -->
+    <ellipse cx="370" cy="180" rx="38" ry="76"/>
+    <path d="M370 256V408"/>
+  </g>
+</svg>
