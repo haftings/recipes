@@ -27,21 +27,18 @@
                 --border: #30363d; --accent: #58a6ff;
             }
 
-            /* Layout: mobile by default (two-row bar, big touch targets, narrow column), desktop below. */
+            /* Layout: mobile by default (big touch targets, narrow column, short button text), desktop below. */
             :root {
-                --bar-areas: "ls gear" "search copy"; --bar-columns: 1fr auto;
-                --page-width: 34rem; --control-height: 2.75rem;
+                --page-width: 34rem; --control-height: 2.75rem; --wordy: none; --terse: inline;
             }
             /* desktop: on a wide window (unless the setting says mobile), or when the setting says desktop */
             @media (min-width: 45em) {
                 :root:not([data-layout=mobile]) {
-                    --bar-areas: "ls search copy gear"; --bar-columns: minmax(12rem, 20rem) 1fr auto auto;
-                    --page-width: 60rem; --control-height: 2.1rem;
+                    --page-width: 60rem; --control-height: 2.1rem; --wordy: inline; --terse: none;
                 }
             }
             :root[data-layout=desktop] {
-                --bar-areas: "ls search copy gear"; --bar-columns: minmax(12rem, 20rem) 1fr auto auto;
-                --page-width: 60rem; --control-height: 2.1rem;
+                --page-width: 60rem; --control-height: 2.1rem; --wordy: inline; --terse: none;
             }
 
             /* Font size setting: everything else is sized in rem, so it all scales together. */
@@ -80,17 +77,21 @@
             }
             #bar-inner {
                 box-sizing: border-box; max-width: var(--page-width); margin: 0 auto; padding: 0.5rem 0.75rem;
-                display: grid; grid-template-areas: var(--bar-areas); grid-template-columns: var(--bar-columns);
-                gap: 0.5rem; align-items: center;
+                display: flex; gap: 0.5rem; align-items: center;
             }
-            #ls { grid-area: ls; width: 100%; min-width: 0; }
-            #search { grid-area: search; width: 100%; min-width: 0; }
-            #copy { grid-area: copy; }
-            #gear {
-                grid-area: gear; width: var(--control-height); padding: 0;
-                display: inline-flex; align-items: center; justify-content: center;
-            }
+            /* list view shows the search box; recipe view shows the back and copy buttons instead */
+            #search { flex: 1; min-width: 0; }
+            #bar button { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; flex: none; }
+            #bar button svg { width: 1.2em; height: 1.2em; flex: none; }
+            /* on a very narrow screen (or with a very large font) the two text buttons shrink, cutting text off with "…" */
+            #bar #back, #bar #copy { flex-shrink: 1; min-width: 0; }
+            #bar button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+            #back { margin-right: auto; }
+            #gear { width: var(--control-height); padding: 0; }
             #gear svg { width: 1.3em; height: 1.3em; }
+            .wordy { display: var(--wordy); }  /* button text for the desktop layout */
+            .terse { display: var(--terse); }  /* shorter button text for the mobile layout */
+            [hidden] { display: none !important; }
 
             /* Page body: the recipe list, or the selected recipe. */
             main { box-sizing: border-box; max-width: var(--page-width); margin: 0 auto; padding: 0.25rem 0.75rem 2rem; }
@@ -144,10 +145,22 @@
     <body>
         <header id="bar" class="noprint">
             <div id="bar-inner">
-                <select id="ls" aria-label="Select a recipe" onchange="show_recipe(this.value)"><option value="">Select a recipe...</option></select>
                 <input id="search" type="search" name="q" placeholder="Search recipes" aria-label="Search recipes"
-                    list="recipes-datalist" onchange="search_typed(this.value)" oninput="search_typed(this.value)">
-                <button id="copy" disabled onclick="copy_ingredients(document.getElementById('content'))">Copy Ingredients</button>
+                    list="recipes-datalist" onchange="search(this.value)" oninput="search(this.value)">
+                <button id="back" hidden aria-label="Back to recipes list" onclick="show_recipe('')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+                    <span class="wordy">Back to recipes list</span><span class="terse">Recipes</span>
+                </button>
+                <button id="copy" hidden aria-label="Copy ingredients" title="Copy ingredients"
+                    onclick="copy_ingredients(document.getElementById('content'))">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="9" y="9" width="12" height="12" rx="2"/>
+                        <path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/>
+                    </svg>
+                    <span>Ingredients</span>
+                </button>
                 <button id="gear" aria-label="Settings" title="Settings" onclick="document.getElementById('settings').showModal()">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <circle cx="12" cy="12" r="9" stroke-width="3" stroke-dasharray="3.2 3.869" stroke-dashoffset="1.6"/>
@@ -202,33 +215,27 @@
     <!-- marked (markdown parser), unmodified from the npm package's lib/marked.umd.js; upgrade by replacing the file -->
     <script src="marked.umd.js"></script>
     <script>
-        // populate recipes dropdown
+        // populate recipes list
         // when previewing locally (python3 serve.py), list the files on disk instead of what's pushed
         // (local = localhost, a bare IP address, or a .local name, e.g. this page opened on a phone via serve.py --lan)
         var tree_url = /^(localhost|[\d.]+|.*\.local)$/.test(window.location.hostname)
             ? '/__tree' : 'https://api.github.com/repos/haftings/recipes/git/trees/main'
         fetch(tree_url).then(r => r.json().then(data => {
             var path = decodeURIComponent(window.location.hash).replaceAll(/^#|\.md$/g, '') + '.md'
-            var select = document.getElementById('ls')
             var datalist = document.getElementById('recipes-datalist')
             var results = document.getElementById('results')
             var paths = [];
             for (const i of data.tree) {
                 var r = /(.*)\.md$/.exec(i.path)
                 if (r && !/readme\.md$/i.exec(i.path)) {
-                    // add to drop-down menu
-                    var option = document.createElement('option')
-                    option.value = r[0]
-                    option.text = r[1]
-                    if (option.value === path) {
-                        option.selected = true
+                    // if the address names this recipe, show it
+                    if (r[0] === path) {
                         var f = () => show_recipe(path)
                         if (document.readyState === "complete") f()
                         else window.addEventListener('load', f)
                     }
-                    select.append(option)
                     // add to search data
-                    option = document.createElement('option')
+                    var option = document.createElement('option')
                     option.value = r[1]
                     datalist.append(option)
                     // add to search results
@@ -296,23 +303,19 @@
             }
             
         }
-        // typing in the search box while a recipe is open goes back to the (filtered) list
-        search_typed = text => {
-            if (shown_path) show_recipe('', true)
-            search(text)
-        }
         // show selected recipe, or the recipe list if path is empty
         shown_path = null  // what's currently displayed (null until first shown)
-        show_recipe = (path, keep_search) => {
+        show_recipe = path => {
             console.log('showing recipe: ' + (path || '""'))
             shown_path = path
-            document.getElementById('ls').value = path
-            document.getElementById('copy').disabled = !path
+            // the bar has the search box for the list, and the back and copy buttons for a recipe
+            document.getElementById('search').hidden = !!path
+            document.getElementById('back').hidden = !path
+            document.getElementById('copy').hidden = !path
             document.getElementById('results').hidden = !!path
-            if (!keep_search) document.getElementById('search').value = ''
+            document.getElementById('content').innerHTML = ''
             if (path) {
                 window.location.hash = path.replace(/\.md$/, '')
-                document.getElementById('content').innerHTML = ''
                 window.scrollTo(0, 0)
                 fetch(path).then(r => r.text().then(text => {
                     if (shown_path !== path) return  // navigated elsewhere while loading
@@ -320,9 +323,7 @@
                     content.innerHTML = marked.parse(text)
                 }))
             } else {
-                document.getElementById('content').innerHTML = ''
                 window.location.hash = ''
-                search(document.getElementById('search').value)
             }
         }
         // follow the address when it changes without a click (back / forward buttons, edited URL)
