@@ -124,7 +124,7 @@
             // Settings are kept in this browser's local storage. They're applied here, before the page
             // is drawn, as data-* attributes on the root element; the CSS above does the rest.
             var SETTINGS_KEY = 'recipes-settings'
-            var settings = {layout: 'auto', theme: 'auto', font: 'medium', stock: false}
+            var settings = {layout: 'auto', theme: 'auto', font: 'medium', copy: 'checklist', stock: false}
             try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY))) } catch (e) {}
             apply_settings = () => {
                 var root = document.documentElement
@@ -205,6 +205,10 @@
                 <fieldset>
                     <legend>Copy Ingredients</legend>
                     <div class="choices">
+                        <label><input type="radio" name="copy" value="checklist"> As a checklist (Markdown)</label>
+                        <label><input type="radio" name="copy" value="plain"> As plain lines</label>
+                    </div>
+                    <div class="choices">
                         <label><input type="checkbox" name="stock" id="stock"> Include stock ingredients</label>
                     </div>
                 </fieldset>
@@ -282,9 +286,21 @@
         }
         // gather ingredient list and copy to clipboard
         copy_ingredients = div => {
-            text = ''
-            for (const li of div.querySelectorAll('ul>li'))
-                text += li2text(li)
+            var text = ''
+            if (settings.copy === 'plain') {
+                // one ingredient per line
+                for (const li of div.querySelectorAll('ul>li'))
+                    text += li2text(li)
+            } else {
+                // Markdown task list: the recipe name as one checkbox, the ingredients as checkboxes indented under it
+                var h1 = div.querySelector('h1')
+                var name = h1 ? h1.innerText.trim() : shown_path.replace(/\.md$/, '')
+                text = '- [ ] ' + name + '\n'
+                for (const li of div.querySelectorAll('ul>li')) {
+                    var line = li2text(li)
+                    if (line) text += '    - [ ] ' + line
+                }
+            }
             navigator.clipboard.writeText(text)
         }
         // filter search results
@@ -334,10 +350,10 @@
         })
         // settings dialog: show the saved settings, then save and apply any change right away
         var settings_form = document.getElementById('settings-form')
-        for (const key of ['layout', 'theme', 'font']) settings_form.elements[key].value = settings[key]
+        for (const key of ['layout', 'theme', 'font', 'copy']) settings_form.elements[key].value = settings[key]
         settings_form.elements.stock.checked = !!settings.stock
         settings_form.addEventListener('change', () => {
-            for (const key of ['layout', 'theme', 'font']) settings[key] = settings_form.elements[key].value
+            for (const key of ['layout', 'theme', 'font', 'copy']) settings[key] = settings_form.elements[key].value
             settings.stock = settings_form.elements.stock.checked
             try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)) } catch (e) {}
             apply_settings()
