@@ -42,7 +42,10 @@
         // end of marked //
 
         // populate recipes dropdown
-        fetch('https://api.github.com/repos/haftings/recipes/git/trees/main').then(r => r.json().then(data => {
+        // when previewing locally (python3 serve.py), list the files on disk instead of what's pushed
+        var tree_url = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+            ? '/__tree' : 'https://api.github.com/repos/haftings/recipes/git/trees/main'
+        fetch(tree_url).then(r => r.json().then(data => {
             var path = decodeURIComponent(window.location.hash).replaceAll(/^#|\.md$/g, '') + '.md'
             var select = document.getElementById('ls')
             var datalist = document.getElementById('recipes-datalist')
