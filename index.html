@@ -61,7 +61,7 @@
 
             /* Form controls. Never below 16px: iPhone Safari zooms the page when a smaller field gets focus. */
             select, input, button { font: inherit; font-size: max(1rem, 16px); color: var(--fg); }
-            select, input[type=search], button {
+            select, input[type=search], input[type=text], button {
                 box-sizing: border-box; height: var(--control-height); margin: 0; padding: 0 0.6rem;
                 background-color: var(--control-bg); border: 1px solid var(--border); border-radius: 0.4rem;
             }
@@ -148,6 +148,7 @@
             .actions .after, .actions .copied .before { display: none; }
             .actions .copied .after { display: inline; }
             .actions .copied { color: var(--bg); background-color: var(--accent); border-color: var(--accent); }
+            #paste-favorites { width: 100%; margin-top: 0.5rem; }
             .status { margin: 0; }
             .status:empty { display: none; }
             /* the import favorites dialog: up to three lists of names that open and close (together they scroll
@@ -275,7 +276,20 @@
                             </svg>
                             <span class="before">Share Favorites</span><span class="after">Link copied!</span>
                         </button>
+                        <button type="button" onclick="paste_favorites()"
+                            title="Import the favorites from a favorites link that you've copied. Only the part from #favorites= on matters, so a link copied from another copy of this site works too">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 3v12M8 11l4 4 4-4M7 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/>
+                            </svg>
+                            Import Favorites
+                        </button>
                     </div>
+                    <!-- only shown if Import Favorites couldn't get a favorites link from the clipboard by itself -->
+                    <input id="paste-favorites" type="text" hidden autocomplete="off" autocapitalize="off" spellcheck="false"
+                        placeholder="Paste the favorites link here" aria-label="Paste the favorites link here"
+                        oninput="pasted_favorites(this.value)"
+                        onkeydown="if (event.key === 'Enter') { event.preventDefault(); pasted_favorites(this.value) }">
                     <p id="favorites-status" class="status" role="status"></p>
                 </fieldset>
                 <button class="done">Done</button>
@@ -473,7 +487,42 @@
         document.getElementById('settings').addEventListener('close', () => {
             document.getElementById('favorites-status').innerText = ''
             for (const button of document.querySelectorAll('#settings .copied')) button.classList.remove('copied')
+            var field = document.getElementById('paste-favorites')
+            field.value = ''
+            field.hidden = true
         })
+        // The Import Favorites button in the settings: import from a favorites link that's on the clipboard.
+        // If the page can't read the clipboard (not allowed to, or not HTTPS or localhost), or there's no
+        // favorites link on it, show a field to paste the link into instead.
+        paste_favorites = () => {
+            var status = document.getElementById('favorites-status')
+            var ask = () => {
+                var field = document.getElementById('paste-favorites')
+                field.hidden = false
+                field.focus()
+            }
+            status.innerText = ''
+            if (!navigator.clipboard || !navigator.clipboard.readText) return ask()
+            navigator.clipboard.readText().then(text => {
+                if (offer_favorites(text)) return
+                status.innerText = "There's no favorites link on the clipboard."
+                ask()
+            }, ask)
+        }
+        // something was typed or pasted into that field
+        pasted_favorites = text => {
+            document.getElementById('favorites-status').innerText =
+                !text.trim() || offer_favorites(text) ? '' : "That isn't a favorites link."
+        }
+        // If the text is a favorites link, offer to import its favorites, and say true. Only the link's end
+        // matters, from #favorites= on, so a link made by another copy of this site (e.g. a local preview) will do.
+        offer_favorites = text => {
+            var r = /#favorites=([\w-]*)$/.exec(text.trim())
+            if (!r) return false
+            if (recipes_loaded) open_import(r[1])
+            else document.getElementById('favorites-status').innerText = "The recipes list hasn't loaded yet."
+            return true
+        }
         // If the address is a favorites link, offer to import its favorites, and say true.
         // (Before the recipes list has loaded it only says true; this is called again once it has.)
         import_names = []  // the favorites on offer in the import dialog
@@ -484,7 +533,13 @@
             // take the favorites off the address, so that reloading the page doesn't ask again
             history.replaceState(null, '', shown_path
                 ? '#' + encodeURIComponent(shown_path.replace(/\.md$/, '')) : window.location.pathname + window.location.search)
-            var codes = r[1].match(/.{8}/g) || [], unknown = 0
+            open_import(r[1])
+            return true
+        }
+        // show the import dialog for the codes from a favorites link
+        open_import = codes => {
+            var unknown = 0
+            codes = codes.match(/.{8}/g) || []
             import_names = []
             for (const code of codes) {
                 if (!recipe_codes[code]) unknown++
@@ -528,7 +583,6 @@
             var dialog = document.getElementById('import-dialog')
             for (const other of document.querySelectorAll('dialog[open]')) other.close()
             dialog.showModal()
-            return true
         }
         // a button in the import dialog was clicked (Esc, or a click outside the dialog, changes nothing, like Cancel)
         document.getElementById('import-form').addEventListener('submit', e => {
