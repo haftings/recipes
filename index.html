@@ -148,8 +148,17 @@
             .actions .after, .actions .copied .before { display: none; }
             .actions .copied .after { display: inline; }
             .actions .copied { color: var(--bg); background-color: var(--accent); border-color: var(--accent); }
-            #share-status { margin: 0; }
-            #share-status:empty { display: none; }
+            .status { margin: 0; }
+            .status:empty { display: none; }
+            /* the import favorites dialog: up to three lists of names that open and close (together they scroll
+               if long), then its buttons in a row */
+            #import-lists { display: grid; gap: 0.5rem; max-height: 50vh; overflow-y: auto; }
+            #import-lists summary { cursor: pointer; font-weight: bold; }
+            #import-lists small { font-weight: normal; font-size: inherit; opacity: 0.7; }
+            #import-lists ul { margin: 0.25rem 0 0; padding-left: 2rem; }
+            #import-form p { margin: 0; }
+            .buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
+            .buttons button { padding: 0 1.25rem; }
 
             /* Printing: just the recipe, dark text on white whatever the theme (the repeated :root outranks the theme rules). */
             @media print {
@@ -254,7 +263,45 @@
                         <label><input type="radio" name="font" value="xlarge"> Extra large</label>
                     </div>
                 </fieldset>
+                <fieldset>
+                    <legend>Favorites</legend>
+                    <div class="actions">
+                        <button type="button" onclick="share_favorites(this)"
+                            title="Copy a link to the clipboard that carries your favorites. Opening it on another device offers to import them there">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="9" y="9" width="12" height="12" rx="2"/>
+                                <path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/>
+                            </svg>
+                            <span class="before">Share Favorites</span><span class="after">Link copied!</span>
+                        </button>
+                    </div>
+                    <p id="favorites-status" class="status" role="status"></p>
+                </fieldset>
                 <button class="done">Done</button>
+            </form>
+        </dialog>
+        <!-- shown when the page is opened with a favorites link (see "Favorites links" in the script) -->
+        <dialog id="import-dialog" aria-labelledby="import-title">
+            <form id="import-form" method="dialog">
+                <h2 id="import-title">Import favorites</h2>
+                <p id="import-summary"></p>
+                <div id="import-lists">
+                    <details id="import-new">
+                        <summary>New favorites <small></small></summary><ul></ul>
+                    </details>
+                    <details id="import-same">
+                        <summary>Already favorites here <small></small></summary><ul></ul>
+                    </details>
+                    <details id="import-only-here">
+                        <summary>Favorites only here <small></small></summary><ul></ul>
+                    </details>
+                </div>
+                <div class="buttons">
+                    <button id="import-merge" value="merge" title="Add these to the favorites already here">Merge</button>
+                    <button id="import-overwrite" value="overwrite" title="Replace the favorites already here with these">Overwrite</button>
+                    <button id="import-cancel" value="cancel" title="Leave the favorites here as they are">Cancel</button>
+                </div>
             </form>
         </dialog>
         <dialog id="share-dialog" aria-labelledby="share-title">
@@ -288,7 +335,7 @@
                         Markdown Document
                     </button>
                 </div>
-                <p id="share-status" role="status"></p>
+                <p id="share-status" class="status" role="status"></p>
                 <fieldset>
                     <legend>Include</legend>
                     <div class="choices">
@@ -335,6 +382,10 @@
                     var p = document.createElement('p')
                     p.className = 'result'
                     p.dataset.recipe = r[1]
+                    // its code for favorites links
+                    var code = favorite_code(r[1])
+                    if (!recipe_codes[code]) recipe_codes[code] = []
+                    recipe_codes[code].push(r[1])
                     p.dataset.index = index++  // its place in the list when favorites aren't involved
                     // favorite button
                     var button = document.createElement('button')
@@ -359,6 +410,8 @@
             }
             show_favorites()
             search(document.getElementById('search').value)
+            recipes_loaded = true
+            import_favorites()
         }))
         // Favorites
         is_favorite = name => settings.favorites.includes(name)
@@ -384,6 +437,108 @@
             show_favorites()
             button.focus({preventScroll: true})  // moving a row in the list drops the focus from its button
         }
+        // Favorites links: a link to this page that carries a list of favorites, to copy them to another device.
+        // It ends in #favorites= and then 8 characters per favorite, with nothing in between. Those 8 are a
+        // code for the recipe's name: its 64-bit FNV-1a hash (of the name as UTF-8, in Unicode form NFC),
+        // folded to 48 bits by xor-ing the top 16 bits into the low 48, written in URL-safe base 64.
+        // The receiving page turns codes back into names by looking them up among its own recipes' codes.
+        BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+        favorite_code = name => {
+            var hash = 0xcbf29ce484222325n
+            for (const byte of new TextEncoder().encode(name.normalize('NFC')))
+                hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n)
+            hash = (hash >> 48n) ^ (hash & 0xffffffffffffn)
+            var code = ''
+            for (var shift = 42n; shift >= 0n; shift -= 6n) code += BASE64[Number((hash >> shift) & 63n)]
+            return code
+        }
+        recipe_codes = {}  // code -> the names of the recipes with that code (more than one only by a freak collision)
+        recipes_loaded = false
+        favorites_link = () =>
+            window.location.origin + window.location.pathname + '#favorites=' + settings.favorites.map(favorite_code).join('')
+        // the Share Favorites button in the settings: copy the link; the button then shows that it happened
+        share_favorites = button => {
+            var status = document.getElementById('favorites-status')
+            status.innerText = ''
+            button.classList.remove('copied')
+            if (!navigator.clipboard) {
+                status.innerText = 'Copying only works over HTTPS or on localhost.'
+                return
+            }
+            navigator.clipboard.writeText(favorites_link()).then(
+                () => button.classList.add('copied'),
+                () => { status.innerText = 'Could not copy.' }
+            )
+        }
+        document.getElementById('settings').addEventListener('close', () => {
+            document.getElementById('favorites-status').innerText = ''
+            for (const button of document.querySelectorAll('#settings .copied')) button.classList.remove('copied')
+        })
+        // If the address is a favorites link, offer to import its favorites, and say true.
+        // (Before the recipes list has loaded it only says true; this is called again once it has.)
+        import_names = []  // the favorites on offer in the import dialog
+        import_favorites = () => {
+            var r = /^#favorites=([\w-]*)$/.exec(window.location.hash)
+            if (!r) return false
+            if (!recipes_loaded) return true
+            // take the favorites off the address, so that reloading the page doesn't ask again
+            history.replaceState(null, '', shown_path
+                ? '#' + encodeURIComponent(shown_path.replace(/\.md$/, '')) : window.location.pathname + window.location.search)
+            var codes = r[1].match(/.{8}/g) || [], unknown = 0
+            import_names = []
+            for (const code of codes) {
+                if (!recipe_codes[code]) unknown++
+                for (const name of recipe_codes[code] || []) if (!import_names.includes(name)) import_names.push(name)
+            }
+            import_names.sort((a, b) => a.localeCompare(b))
+            // sort them into three lists: new here, already here, and here but not on the link
+            var by_name = (a, b) => a.localeCompare(b)
+            var added = import_names.filter(name => !is_favorite(name))
+            var same = import_names.filter(is_favorite)
+            var only_here = settings.favorites.filter(name => !import_names.includes(name)).sort(by_name)
+            var count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+            document.getElementById('import-summary').innerText =
+                !import_names.length ? 'This link has no favorites that match the recipes here.'
+                : 'This link has ' + count(import_names.length, 'favorite')
+                    + (unknown ? ' (plus ' + unknown + " that didn't match any recipe here)" : '') + '.'
+                    + (added.length || only_here.length ? '' : ' They are the same as the favorites here, so there is nothing to import.')
+            // each list is only there if it has something in it; "already here" starts closed, being the least interesting
+            var fill = (id, names, note, open) => {
+                var details = document.getElementById(id)
+                details.hidden = !names.length
+                details.open = open
+                details.querySelector('small').innerText = '(' + names.length + ') – ' + note
+                var list = details.querySelector('ul')
+                list.innerHTML = ''
+                for (const name of names) {
+                    var li = document.createElement('li')
+                    li.innerText = name
+                    list.append(li)
+                }
+            }
+            var has = import_names.length > 0
+            fill('import-new', added, 'added by Merge or Overwrite', true)
+            fill('import-same', has ? same : [], 'kept by Merge or Overwrite', false)
+            fill('import-only-here', has ? only_here : [], 'kept by Merge, removed by Overwrite', true)
+            document.getElementById('import-lists').hidden = !has
+            // only offer the buttons that would change something; without any removals Overwrite is the same as Merge
+            document.getElementById('import-merge').hidden = !added.length
+            document.getElementById('import-overwrite').hidden = !has || !only_here.length
+            document.getElementById('import-cancel').innerText = has && (added.length || only_here.length) ? 'Cancel' : 'Close'
+            var dialog = document.getElementById('import-dialog')
+            for (const other of document.querySelectorAll('dialog[open]')) other.close()
+            dialog.showModal()
+            return true
+        }
+        // a button in the import dialog was clicked (Esc, or a click outside the dialog, changes nothing, like Cancel)
+        document.getElementById('import-form').addEventListener('submit', e => {
+            var choice = e.submitter && e.submitter.value
+            if (choice === 'merge') settings.favorites.push(...import_names.filter(name => !is_favorite(name)))
+            else if (choice === 'overwrite') settings.favorites = import_names
+            else return
+            save_settings()
+            show_favorites()
+        })
         // define amounts and stock ingredients to ignore when sharing only non-stock ingredients
         re_number = /[\d.\/ \t&]+/g
         re_words = new RegExp((
@@ -560,13 +715,14 @@
         }
         // follow the address when it changes without a click (back / forward buttons, edited URL)
         window.addEventListener('hashchange', () => {
+            if (import_favorites()) return
             var name = decodeURIComponent(window.location.hash).replaceAll(/^#|\.md$/g, '')
             var path = name ? name + '.md' : ''
             if (path !== shown_path) show_recipe(path)
         })
         // settings and share dialogs: show the saved settings, then save and apply any change right away.
         // Each control's name is its key in the settings; checkboxes hold true/false, radio groups a value.
-        for (const form of [document.getElementById('settings-form'), document.getElementById('share-form')]) {
+        for (const form of document.querySelectorAll('dialog form')) {
             for (const key in settings) {
                 var control = form.elements[key]
                 if (!control) continue
