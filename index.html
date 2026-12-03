@@ -369,10 +369,12 @@
     <script src="marked.umd.js"></script>
     <script>
         // populate recipes list
+        // The recipes are the Markdown files in the recipes/ directory; the list of them comes from GitHub
+        // (every file in the repository, of which only those are used).
         // when previewing locally (python3 serve.py), list the files on disk instead of what's pushed
         // (local = localhost, a bare IP address, or a .local name, e.g. this page opened on a phone via serve.py --lan)
         var tree_url = /^(localhost|[\d.]+|.*\.local)$/.test(window.location.hostname)
-            ? '/__tree' : 'https://api.github.com/repos/haftings/recipes/git/trees/main'
+            ? '/__tree' : 'https://api.github.com/repos/haftings/recipes/git/trees/main?recursive=1'
         fetch(tree_url).then(r => r.json().then(data => {
             var path = decodeURIComponent(window.location.hash).replaceAll(/^#|\.md$/g, '') + '.md'
             var datalist = document.getElementById('recipes-datalist')
@@ -380,10 +382,10 @@
             var star = document.querySelector('#favorite svg')
             var index = 0
             for (const i of data.tree) {
-                var r = /(.*)\.md$/.exec(i.path)
+                var r = /^recipes\/([^\/]*)\.md$/.exec(i.path)
                 if (r && !/readme\.md$/i.exec(i.path)) {
                     // if the address names this recipe, show it
-                    if (r[0] === path) {
+                    if (r[1] + '.md' === path) {
                         var f = () => show_recipe(path)
                         if (document.readyState === "complete") f()
                         else window.addEventListener('load', f)
@@ -757,7 +759,7 @@
             if (path) {
                 window.location.hash = path.replace(/\.md$/, '')
                 window.scrollTo(0, 0)
-                fetch(path).then(r => r.text().then(text => {
+                fetch('recipes/' + encodeURIComponent(path)).then(r => r.text().then(text => {
                     if (shown_path !== path) return  // navigated elsewhere while loading
                     shown_markdown = text
                     var content = document.getElementById('content')
@@ -767,6 +769,14 @@
                 window.location.hash = ''
             }
         }
+        // a link in a recipe to another recipe (written as a link to its file, e.g. Chili%20Powder.md) shows that recipe
+        document.getElementById('content').addEventListener('click', e => {
+            var a = e.target.closest('a')
+            var href = a && a.getAttribute('href')
+            if (!href || !/^[^\/:#?]+\.md$/.test(href)) return
+            e.preventDefault()
+            show_recipe(decodeURIComponent(href))
+        })
         // follow the address when it changes without a click (back / forward buttons, edited URL)
         window.addEventListener('hashchange', () => {
             if (import_favorites()) return

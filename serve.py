@@ -6,7 +6,7 @@ Usage: python3 serve.py [--lan] [port]    (default port 8000)
 
 Serves the working tree as static files, plus /__tree: a stand-in for the
 GitHub tree API that index.html uses in production, so the recipe list
-reflects the files on disk (including uncommitted ones).
+reflects the files on disk in recipes/ (including uncommitted ones).
 
 By default only this computer can connect. With --lan, other devices on the
 same network (e.g. a phone on the same Wi-Fi) can too, for as long as the
@@ -39,7 +39,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(404)
         if path != '/__tree':
             return super().do_GET()
-        paths = sorted(p for p in os.listdir(ROOT) if not p.startswith('.'))
+        paths = sorted(
+            'recipes/' + p for p in os.listdir(os.path.join(ROOT, 'recipes')) if not p.startswith('.'))
         body = json.dumps({'tree': [{'path': p} for p in paths]}).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
