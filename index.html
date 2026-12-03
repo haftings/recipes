@@ -11,20 +11,20 @@
             :root {
                 color-scheme: light;
                 --bg: #ffffff; --fg: #1f2328; --bar-bg: #f6f8fa; --control-bg: #ffffff;
-                --border: #d1d9e0; --accent: #0969da;
+                --border: #d1d9e0; --accent: #0969da; --fav: #d4a000;
             }
             /* dark: when the system asks for it (unless the setting says light), or when the setting says dark */
             @media (prefers-color-scheme: dark) {
                 :root:not([data-theme=light]) {
                     color-scheme: dark;
                     --bg: rgb(0, 0, 0); --fg: rgb(215, 218, 220); --bar-bg: #161b22; --control-bg: #0d1117;
-                    --border: #30363d; --accent: #58a6ff;
+                    --border: #30363d; --accent: #58a6ff; --fav: #e3b341;
                 }
             }
             :root[data-theme=dark] {
                 color-scheme: dark;
                 --bg: rgb(0, 0, 0); --fg: rgb(215, 218, 220); --bar-bg: #161b22; --control-bg: #0d1117;
-                --border: #30363d; --accent: #58a6ff;
+                --border: #30363d; --accent: #58a6ff; --fav: #e3b341;
             }
 
             /* Layout: mobile by default (big touch targets, narrow column, short button text), desktop below. */
@@ -100,7 +100,7 @@
             #bar #back, #bar #share { flex-shrink: 1; min-width: 0; }
             #bar button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
             #back { margin-right: auto; }
-            #gear { width: var(--control-height); padding: 0; }
+            #gear, #favorite { width: var(--control-height); padding: 0; }
             #gear svg { width: 1.3em; height: 1.3em; }
             .wordy { display: var(--wordy); }  /* button text for the desktop layout */
             .terse { display: var(--terse); }  /* shorter button text for the mobile layout */
@@ -109,7 +109,19 @@
             /* Page body: the recipe list, or the selected recipe. */
             main { box-sizing: border-box; max-width: var(--page-width); margin: 0 auto; padding: 0.25rem 0.75rem 2rem; }
             .result { margin: 0; border-bottom: 1px solid var(--border); }
-            .result a { display: block; padding: 0.55rem 0; text-decoration: none; }
+            .result { display: flex; align-items: stretch; }
+            .result a { flex: 1; min-width: 0; padding: 0.55rem 0; text-decoration: none; }
+            /* Favorite button: a star, outlined until the recipe is a favorite, then filled in.
+               One sits left of each recipe in the list, and one in the top bar while a recipe is shown. */
+            .fav svg { fill: none; stroke: currentColor; }
+            .fav[aria-pressed=true] svg { fill: var(--fav); stroke: var(--fav); }
+            .result .fav {
+                display: inline-flex; align-items: center; flex: none;
+                width: 2.1rem; height: auto; padding: 0; background: none; border: 0;
+            }
+            .result .fav svg { width: 1.2em; height: 1.2em; }
+            .result .fav[aria-pressed=false] svg { opacity: 0.4; }
+            .result .fav:hover svg { opacity: 1; }
             /* shown in place of the list when a search matches nothing */
             #no-results { margin: 0; padding: 0.55rem 0; font-style: italic; opacity: 0.6; }
             #content img { max-width: 100%; }
@@ -149,8 +161,13 @@
             // Settings are kept in this browser's local storage. They're applied here, before the page
             // is drawn, as data-* attributes on the root element; the CSS above does the rest.
             var SETTINGS_KEY = 'recipes-settings'
-            var settings = {layout: 'auto', theme: 'auto', font: 'medium', share_name: true, share_content: 'nonstock'}
+            // (favorites is the list of favorite recipes' names; it's changed with the star buttons, not in a dialog)
+            var settings = {layout: 'auto', theme: 'auto', font: 'medium', share_name: true, share_content: 'nonstock', favorites: []}
             try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY))) } catch (e) {}
+            if (!Array.isArray(settings.favorites)) settings.favorites = []
+            save_settings = () => {
+                try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)) } catch (e) {}
+            }
             apply_settings = () => {
                 var root = document.documentElement
                 root.dataset.layout = settings.layout
@@ -183,6 +200,11 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
                     <span class="wordy">Back to recipes list</span><span class="terse">Recipes</span>
+                </button>
+                <button id="favorite" class="fav" hidden aria-label="Favorite" aria-pressed="false" onclick="toggle_favorite(this)">
+                    <svg viewBox="0 0 24 24" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.7 1.2 6.6-5.9-3.2-5.9 3.2 1.2-6.6-4.8-4.7 6.6-.9z"/>
+                    </svg>
                 </button>
                 <button id="share" hidden aria-label="Share or copy this recipe" title="Share or copy this recipe" onclick="open_share()">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -294,7 +316,8 @@
             var path = decodeURIComponent(window.location.hash).replaceAll(/^#|\.md$/g, '') + '.md'
             var datalist = document.getElementById('recipes-datalist')
             var results = document.getElementById('results')
-            var paths = [];
+            var star = document.querySelector('#favorite svg')
+            var index = 0
             for (const i of data.tree) {
                 var r = /(.*)\.md$/.exec(i.path)
                 if (r && !/readme\.md$/i.exec(i.path)) {
@@ -312,6 +335,16 @@
                     var p = document.createElement('p')
                     p.className = 'result'
                     p.dataset.recipe = r[1]
+                    p.dataset.index = index++  // its place in the list when favorites aren't involved
+                    // favorite button
+                    var button = document.createElement('button')
+                    button.type = 'button'
+                    button.className = 'fav'
+                    button.ariaLabel = 'Favorite'
+                    button.dataset.recipe = r[1]
+                    button.onclick = e => toggle_favorite(e.currentTarget)
+                    button.append(star.cloneNode(true))
+                    p.append(button)
                     var a = document.createElement('a')
                     a.href = '#' + r[1]
                     a.dataset.recipe = r[1]
@@ -324,8 +357,33 @@
                     results.append(p)
                 }
             }
+            show_favorites()
             search(document.getElementById('search').value)
         }))
+        // Favorites
+        is_favorite = name => settings.favorites.includes(name)
+        // make every star button match the favorites list, and put the favorites first in the recipe list
+        show_favorites = () => {
+            for (const button of document.getElementsByClassName('fav')) {
+                var on = is_favorite(button.dataset.recipe)
+                button.setAttribute('aria-pressed', on)
+                button.title = on ? 'Remove from favorites' : 'Add to favorites'
+            }
+            var results = document.getElementById('results')
+            var rows = [...results.getElementsByClassName('result')]
+            rows.sort((a, b) =>
+                is_favorite(b.dataset.recipe) - is_favorite(a.dataset.recipe) || a.dataset.index - b.dataset.index)
+            results.append(...rows)
+        }
+        // a star button was clicked: add its recipe to the favorites, or take it out
+        toggle_favorite = button => {
+            var name = button.dataset.recipe
+            if (is_favorite(name)) settings.favorites = settings.favorites.filter(i => i !== name)
+            else settings.favorites.push(name)
+            save_settings()
+            show_favorites()
+            button.focus({preventScroll: true})  // moving a row in the list drops the focus from its button
+        }
         // define amounts and stock ingredients to ignore when sharing only non-stock ingredients
         re_number = /[\d.\/ \t&]+/g
         re_words = new RegExp((
@@ -450,7 +508,7 @@
         search = text => {
             var results = document.getElementsByClassName('result'), found = 0
             for (const e of results) {
-                var display = 'block';
+                var display = '';
                 regex = /\S+/g
                 while (r = regex.exec(text)) {
                     anything = true
@@ -481,6 +539,10 @@
             document.getElementById('search-box').hidden = !!path
             document.getElementById('back').hidden = !path
             document.getElementById('share').hidden = !path
+            var favorite = document.getElementById('favorite')
+            favorite.hidden = !path
+            favorite.dataset.recipe = path.replace(/\.md$/, '')
+            show_favorites()
             document.getElementById('results').hidden = !!path
             document.getElementById('content').innerHTML = ''
             if (path) {
@@ -517,7 +579,7 @@
                     if (!control) continue
                     settings[key] = control.type === 'checkbox' ? control.checked : control.value
                 }
-                try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)) } catch (e) {}
+                save_settings()
                 apply_settings()
             })
             // clicking the dimmed area outside the dialog closes it
