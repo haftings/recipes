@@ -126,6 +126,22 @@
             #no-results { margin: 0; padding: 0.55rem 0; font-style: italic; opacity: 0.6; }
             #content img { max-width: 100%; }
 
+            /* Status bar: sticks to the bottom of the window, in grey, while there's something to say about loading the list. */
+            #status {
+                position: fixed; left: 0; right: 0; bottom: 0; z-index: 1;
+                background-color: var(--bar-bg); border-top: 1px solid var(--border);
+            }
+            #status-inner {
+                box-sizing: border-box; max-width: var(--page-width); margin: 0 auto;
+                padding: 0.35rem 0.75rem calc(0.35rem + env(safe-area-inset-bottom));
+                display: flex; gap: 0.75rem; align-items: center; justify-content: space-between;
+                font-size: 0.9rem; line-height: 1.3;
+            }
+            #status-text { opacity: 0.65; }
+            #retry { flex: none; }
+            /* while it's there, leave room under the page for it, so it never covers the end of the list or recipe */
+            body:has(#status:not([hidden])) main { padding-bottom: 6rem; }
+
             /* Dialogs (settings, share) */
             dialog {
                 box-sizing: border-box; width: 26rem; max-width: calc(100vw - 2rem); padding: 0;
@@ -236,6 +252,13 @@
             <div id="results" class="noprint"><p id="no-results" hidden>No recipes match your search.</p></div>
             <div id="content"></div>
         </main>
+        <!-- status bar: only there while the recipes list is being loaded or checked, or when that failed -->
+        <footer id="status" class="noprint" role="status" hidden>
+            <div id="status-inner">
+                <span id="status-text"></span>
+                <button id="retry" type="button" hidden onclick="load_recipes()">Retry</button>
+            </div>
+        </footer>
         <dialog id="settings" aria-labelledby="settings-title">
             <form id="settings-form" method="dialog">
                 <h2 id="settings-title">Settings</h2>
@@ -368,67 +391,6 @@
     <!-- marked (markdown parser), unmodified from the npm package's lib/marked.umd.js; upgrade by replacing the file -->
     <script src="marked.umd.js"></script>
     <script>
-        // populate recipes list
-        // The recipes are the Markdown files in the recipes/ directory; the list of them comes from GitHub
-        // (every file in the repository, of which only those are used).
-        // when previewing locally (python3 serve.py), list the files on disk instead of what's pushed
-        // (local = localhost, a bare IP address, or a .local name, e.g. this page opened on a phone via serve.py --lan)
-        var tree_url = /^(localhost|[\d.]+|.*\.local)$/.test(window.location.hostname)
-            ? '/__tree' : 'https://api.github.com/repos/haftings/recipes/git/trees/main?recursive=1'
-        fetch(tree_url).then(r => r.json().then(data => {
-            var path = decodeURIComponent(window.location.hash).replaceAll(/^#|\.md$/g, '') + '.md'
-            var datalist = document.getElementById('recipes-datalist')
-            var results = document.getElementById('results')
-            var star = document.querySelector('#favorite svg')
-            var index = 0
-            for (const i of data.tree) {
-                var r = /^recipes\/([^\/]*)\.md$/.exec(i.path)
-                if (r && !/readme\.md$/i.exec(i.path)) {
-                    // if the address names this recipe, show it
-                    if (r[1] + '.md' === path) {
-                        var f = () => show_recipe(path)
-                        if (document.readyState === "complete") f()
-                        else window.addEventListener('load', f)
-                    }
-                    // add to search data
-                    var option = document.createElement('option')
-                    option.value = r[1]
-                    datalist.append(option)
-                    // add to search results
-                    var p = document.createElement('p')
-                    p.className = 'result'
-                    p.dataset.recipe = r[1]
-                    // its code for favorites links
-                    var code = favorite_code(r[1])
-                    if (!recipe_codes[code]) recipe_codes[code] = []
-                    recipe_codes[code].push(r[1])
-                    p.dataset.index = index++  // its place in the list when favorites aren't involved
-                    // favorite button
-                    var button = document.createElement('button')
-                    button.type = 'button'
-                    button.className = 'fav'
-                    button.ariaLabel = 'Favorite'
-                    button.dataset.recipe = r[1]
-                    button.onclick = e => toggle_favorite(e.currentTarget)
-                    button.append(star.cloneNode(true))
-                    p.append(button)
-                    var a = document.createElement('a')
-                    a.href = '#' + r[1]
-                    a.dataset.recipe = r[1]
-                    a.onclick = e => {
-                        event.preventDefault()
-                        show_recipe(e.target.dataset.recipe + '.md')
-                    }
-                    a.innerText = r[1]
-                    p.append(a)
-                    results.append(p)
-                }
-            }
-            show_favorites()
-            search(document.getElementById('search').value)
-            recipes_loaded = true
-            import_favorites()
-        }))
         // Favorites
         is_favorite = name => settings.favorites.includes(name)
         // make every star button match the favorites list, and put the favorites first in the recipe list
@@ -807,5 +769,111 @@
                 if (e.target === e.currentTarget) e.currentTarget.close()
             })
         }
+        // Recipes list
+        // The recipes are the Markdown files in the recipes/ directory; the list of them comes from GitHub
+        // (every file in the repository, of which only those are used).
+        // when previewing locally (python3 serve.py), list the files on disk instead of what's pushed
+        // (local = localhost, a bare IP address, or a .local name, e.g. this page opened on a phone via serve.py --lan)
+        var tree_url = /^(localhost|[\d.]+|.*\.local)$/.test(window.location.hostname)
+            ? '/__tree' : 'https://api.github.com/repos/haftings/recipes/git/trees/main?recursive=1'
+        // GitHub only answers so many requests an hour from one internet address (which phones often share),
+        // so the last list it gave is kept in this browser's local storage, with the time. That copy is shown
+        // straight away, and again whenever GitHub can't be asked; the status bar says when that's so.
+        var RECIPES_KEY = 'recipes-list'
+        recipe_names = null  // the names in the list as it's shown now (null until there is one)
+        // fill in the recipes list (and the search box's suggestions), replacing any list that's there
+        build_list = names => {
+            recipe_names = names
+            recipe_codes = {}
+            var datalist = document.getElementById('recipes-datalist')
+            var results = document.getElementById('results')
+            var star = document.querySelector('#favorite svg')
+            datalist.innerHTML = ''
+            for (const old of [...results.getElementsByClassName('result')]) old.remove()
+            names.forEach((name, index) => {
+                // add to search data
+                var option = document.createElement('option')
+                option.value = name
+                datalist.append(option)
+                // its code for favorites links
+                var code = favorite_code(name)
+                if (!recipe_codes[code]) recipe_codes[code] = []
+                recipe_codes[code].push(name)
+                // add to search results
+                var p = document.createElement('p')
+                p.className = 'result'
+                p.dataset.recipe = name
+                p.dataset.index = index  // its place in the list when favorites aren't involved
+                // favorite button
+                var button = document.createElement('button')
+                button.type = 'button'
+                button.className = 'fav'
+                button.ariaLabel = 'Favorite'
+                button.dataset.recipe = name
+                button.onclick = e => toggle_favorite(e.currentTarget)
+                button.append(star.cloneNode(true))
+                p.append(button)
+                var a = document.createElement('a')
+                a.href = '#' + name
+                a.onclick = e => {
+                    e.preventDefault()
+                    show_recipe(name + '.md')
+                }
+                a.innerText = name
+                p.append(a)
+                results.append(p)
+            })
+            show_favorites()
+            search(document.getElementById('search').value)
+            recipes_loaded = true
+            // if nothing has been shown yet and the address names a recipe, show it
+            var name = decodeURIComponent(window.location.hash).replaceAll(/^#|\.md$/g, '')
+            if (shown_path === null && names.includes(name)) show_recipe(name + '.md')
+            import_favorites()
+        }
+        // the status bar at the bottom of the window: say something (optionally with a Retry button), or '' to put it away
+        set_status = (text, retry) => {
+            document.getElementById('status').hidden = !text
+            document.getElementById('status-text').innerText = text
+            document.getElementById('retry').hidden = !retry
+        }
+        // show the saved copy of the list, if there is one and no list is shown yet; then get the current list
+        load_recipes = () => {
+            var saved = null
+            try { saved = JSON.parse(localStorage.getItem(RECIPES_KEY)) } catch (e) {}
+            if (!saved || !Array.isArray(saved.names)) saved = null
+            if (saved && !recipe_names) build_list(saved.names)
+            set_status(recipe_names ? 'Checking for updates…' : 'Loading recipes…')
+            var source = tree_url[0] === '/' ? 'the server' : 'GitHub'
+            fetch(tree_url).then(r => {
+                if (r.ok) return r.json()
+                // GitHub says no: most likely the hourly limit, in which case it also says when that ends
+                var reset = r.headers.get('x-ratelimit-reset')
+                if (r.headers.get('x-ratelimit-remaining') === '0' && reset) throw (
+                    "GitHub's hourly limit is used up until "
+                    + new Date(reset * 1000).toLocaleTimeString(undefined, {timeStyle: 'short'}))
+                throw source + ' answered with error ' + r.status
+            }, () => { throw "can't reach " + source }).then(data => {
+                var names = []
+                for (const i of data.tree) {
+                    var r = /^recipes\/([^\/]*)\.md$/.exec(i.path)
+                    if (r && !/readme\.md$/i.exec(i.path)) names.push(r[1])
+                }
+                // (an unchanged list is left alone, so the page doesn't flicker or lose its place)
+                if (JSON.stringify(names) !== JSON.stringify(recipe_names)) build_list(names)
+                try { localStorage.setItem(RECIPES_KEY, JSON.stringify({names: names, time: Date.now()})) } catch (e) {}
+                set_status('')
+            }).catch(reason => {
+                if (typeof reason !== 'string') {  // not one of the reasons above, so something unexpected
+                    console.error(reason)
+                    reason = 'something went wrong'
+                }
+                if (!recipe_names) return set_status("Couldn't load the recipes list: " + reason + '.', true)
+                var time = saved && saved.time
+                    ? ' from ' + new Date(saved.time).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : ''
+                set_status("Couldn't check for updates: " + reason + '. Showing the list' + time + '.', true)
+            })
+        }
+        load_recipes()
     </script>
 </html>
